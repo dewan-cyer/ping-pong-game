@@ -1,0 +1,1482 @@
+name: rongcode
+description: RONGCODE - Play Outside. Connect Privately. Phase 01 Ping Pong prototype.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'shared/theme/app_theme.dart';
+import 'features/game/game_screen.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: AppColors.background,
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
+  runApp(const RongCodeApp());
+}
+
+class RongCodeApp extends StatelessWidget {
+  const RongCodeApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'RONGCODE',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.darkTheme,
+      home: const GameScreen(),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+
+class AppColors {
+  static const Color background = Color(0xFF0A0E17);
+  static const Color surface = Color(0xFF121826);
+  static const Color navy = Color(0xFF0D1526);
+  static const Color neonGreen = Color(0xFF00FF9C);
+  static const Color neonGreenDim = Color(0xFF00CC7A);
+  static const Color white = Color(0xFFFFFFFF);
+  static const Color grey = Color(0xFF8A94A6);
+  static const Color error = Color(0xFFFF3B5C);
+  static const Color paddle = Color(0xFF00FF9C);
+  static const Color ball = Color(0xFFFFFFFF);
+}
+
+class AppTheme {
+  static ThemeData get darkTheme {
+    return ThemeData(
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: AppColors.background,
+      primaryColor: AppColors.neonGreen,
+      colorScheme: const ColorScheme.dark(
+        primary: AppColors.neonGreen,
+        secondary: AppColors.neonGreenDim,
+        surface: AppColors.surface,
+        error: AppColors.error,
+      ),
+      fontFamily: 'Roboto',
+      textTheme: const TextTheme(
+        displayLarge: TextStyle(
+          color: AppColors.white,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+        ),
+        titleLarge: TextStyle(
+          color: AppColors.white,
+          fontWeight: FontWeight.w600,
+        ),
+        bodyLarge: TextStyle(color: AppColors.white),
+        bodyMedium: TextStyle(color: AppColors.grey),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.neonGreen,
+          foregroundColor: AppColors.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
+}
+import 'dart:math';
+import 'package:flutter/material.dart';
+
+enum GameState { ready, playing, paused, gameOver }
+
+enum Difficulty { easy, medium, hard }
+
+class GameLogic {
+  double width = 0;
+  double height = 0;
+
+  Offset ballPos = Offset.zero;
+  Offset ballVel = Offset.zero;
+  final double ballRadius = 10.0;
+
+  double playerY = 0;
+  double aiY = 0;
+  final double paddleWidth = 14.0;
+  final double paddleHeight = 90.0;
+  final double paddleMargin = 24.0;
+
+  int playerScore = 0;
+  int aiScore = 0;
+  final int winScore = 7;
+
+  GameState state = GameState.ready;
+  Difficulty difficulty = Difficulty.medium;
+
+  double aiSpeed = 4.0;
+  double aiReaction = 0.75;
+
+  final Random _rng = Random();
+
+  void setSize(Size size) {
+    width = size.width;
+    height = size.height;
+    resetPositions();
+  }
+
+  void resetPositions() {
+    ballPos = Offset(width / 2, height / 2);
+    playerY = (height - paddleHeight) / 2;
+    aiY = (height - paddleHeight) / 2;
+  }
+
+  void startGame() {
+    if (state == GameState.ready || state == GameState.gameOver) {
+      playerScore = 0;
+      aiScore = 0;
+      resetPositions();
+      _serve();
+      state = GameState.playing;
+    } else if (state == GameState.paused) {
+      state = GameState.playing;
+    }
+  }
+
+  void pauseGame() {
+    if (state == GameState.playing) {
+      state = GameState.paused;
+    }
+  }
+
+  void resumeGame() {
+    if (state == GameState.paused) {
+      state = GameState.playing;
+    }
+  }
+
+  void restart() {
+    playerScore = 0;
+    aiScore = 0;
+    resetPositions();
+    state = GameState.ready;
+  }
+
+  void setDifficulty(Difficulty d) {
+    difficulty = d;
+    switch (d) {
+      case Difficulty.easy:
+        aiSpeed = 3.2;
+        aiReaction = 0.55;
+        break;
+      case Difficulty.medium:
+        aiSpeed = 4.5;
+        aiReaction = 0.72;
+        break;
+      case Difficulty.hard:
+        aiSpeed = 6.2;
+        aiReaction = 0.88;
+        break;
+    }
+  }
+
+  void _serve() {
+    final dirX = _rng.nextBool() ? 1.0 : -1.0;
+    final dirY = (_rng.nextDouble() * 2 - 1) * 0.7;
+    final speed = difficulty == Difficulty.hard
+        ? 7.5
+        : difficulty == Difficulty.medium
+            ? 6.2
+            : 5.0;
+    ballVel = Offset(dirX * speed, dirY * speed);
+  }
+
+  void update(double dt) {
+    if (state != GameState.playing || width == 0) return;
+
+    ballPos += ballVel;
+
+    if (ballPos.dy - ballRadius <= 0) {
+      ballPos = Offset(ballPos.dx, ballRadius);
+      ballVel = Offset(ballVel.dx, -ballVel.dy.abs());
+    } else if (ballPos.dy + ballRadius >= height) {
+      ballPos = Offset(ballPos.dx, height - ballRadius);
+      ballVel = Offset(ballVel.dx, ballVel.dy.abs() * -1);
+    }
+
+    final playerRect = Rect.fromLTWH(
+      paddleMargin,
+      playerY,
+      paddleWidth,
+      paddleHeight,
+    );
+    if (_collides(ballPos, ballRadius, playerRect) && ballVel.dx < 0) {
+      _bounceOffPaddle(playerRect, true);
+    }
+
+    final aiRect = Rect.fromLTWH(
+      width - paddleMargin - paddleWidth,
+      aiY,
+      paddleWidth,
+      paddleHeight,
+    );
+    if (_collides(ballPos, ballRadius, aiRect) && ballVel.dx > 0) {
+      _bounceOffPaddle(aiRect, false);
+    }
+
+    if (ballPos.dx < -ballRadius) {
+      aiScore++;
+      _checkWin();
+      if (state == GameState.playing) {
+        resetPositions();
+        _serve();
+      }
+    } else if (ballPos.dx > width + ballRadius) {
+      playerScore++;
+      _checkWin();
+      if (state == GameState.playing) {
+        resetPositions();
+        _serve();
+      }
+    }
+
+    _updateAi(dt);
+  }
+
+  bool _collides(Offset center, double r, Rect rect) {
+    final closestX = center.dx.clamp(rect.left, rect.right);
+    final closestY = center.dy.clamp(rect.top, rect.bottom);
+    final dx = center.dx - closestX;
+    final dy = center.dy - closestY;
+    return dx * dx + dy * dy <= r * r;
+  }
+
+  void _bounceOffPaddle(Rect paddle, bool isPlayer) {
+    final relative = ((ballPos.dy - paddle.top) / paddleHeight) * 2 - 1;
+    final angle = relative * (pi / 3);
+    final speed = ballVel.distance * 1.05;
+    final dir = isPlayer ? 1.0 : -1.0;
+    ballVel = Offset(dir * speed * cos(angle), speed * sin(angle));
+    if (isPlayer) {
+      ballPos = Offset(paddle.right + ballRadius + 1, ballPos.dy);
+    } else {
+      ballPos = Offset(paddle.left - ballRadius - 1, ballPos.dy);
+    }
+  }
+
+  void _updateAi(double dt) {
+    final target = ballPos.dy - paddleHeight / 2;
+    final diff = target - aiY;
+    if (ballVel.dx > 0 || _rng.nextDouble() < aiReaction) {
+      final move = diff.clamp(-aiSpeed, aiSpeed);
+      aiY = (aiY + move).clamp(0.0, height - paddleHeight);
+    }
+  }
+
+  void _checkWin() {
+    if (playerScore >= winScore || aiScore >= winScore) {
+      state = GameState.gameOver;
+    }
+  }
+
+  void movePlayer(double dy) {
+    if (state != GameState.playing && state != GameState.paused) return;
+    playerY = (playerY + dy).clamp(0.0, height - paddleHeight);
+  }
+
+  void setPlayerY(double y) {
+    if (state != GameState.playing && state != GameState.paused) return;
+    playerY = y.clamp(0.0, height - paddleHeight);
+  }
+}
+import 'package:flutter/material.dart';
+import 'game_logic.dart';
+import '../../shared/theme/app_theme.dart';
+
+class GamePainter extends CustomPainter {
+  final GameLogic logic;
+
+  GamePainter(this.logic);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+
+    // Center dashed line
+    paint.color = AppColors.neonGreen.withOpacity(0.25);
+    const dashHeight = 12.0;
+    const dashSpace = 10.0;
+    double startY = 0;
+    final centerX = size.width / 2;
+    while (startY < size.height) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(centerX - 1.5, startY, 3, dashHeight),
+          const Radius.circular(1.5),
+        ),
+        paint,
+      );
+      startY += dashHeight + dashSpace;
+    }
+
+    // Player paddle
+    paint.color = AppColors.neonGreen;
+    final playerRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        logic.paddleMargin,
+        logic.playerY,
+        logic.paddleWidth,
+        logic.paddleHeight,
+      ),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(playerRect, paint);
+
+    paint.color = AppColors.neonGreen.withOpacity(0.25);
+    canvas.drawRRect(
+      playerRect.inflate(3),
+      paint..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+    paint.maskFilter = null;
+    paint.color = AppColors.neonGreen;
+    canvas.drawRRect(playerRect, paint);
+
+    // AI paddle
+    final aiRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        size.width - logic.paddleMargin - logic.paddleWidth,
+        logic.aiY,
+        logic.paddleWidth,
+        logic.paddleHeight,
+      ),
+      const Radius.circular(6),
+    );
+    paint.color = AppColors.neonGreenDim;
+    canvas.drawRRect(aiRect, paint);
+    paint.color = AppColors.neonGreenDim.withOpacity(0.2);
+    canvas.drawRRect(
+      aiRect.inflate(3),
+      paint..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    paint.maskFilter = null;
+    paint.color = AppColors.neonGreenDim;
+    canvas.drawRRect(aiRect, paint);
+
+    // Ball
+    paint.color = AppColors.ball;
+    canvas.drawCircle(logic.ballPos, logic.ballRadius, paint);
+    paint.color = AppColors.ball.withOpacity(0.35);
+    canvas.drawCircle(
+      logic.ballPos,
+      logic.ballRadius + 4,
+      paint..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant GamePainter oldDelegate) => true;
+}
+import 'dart:ui' show FontFeature;
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'game_logic.dart';
+import 'game_painter.dart';
+import '../../shared/theme/app_theme.dart';
+import '../private_access/power_icon.dart';
+import '../private_access/passcode_screen.dart';
+
+class GameScreen extends StatefulWidget {
+  const GameScreen({super.key});
+
+  @override
+  State<GameScreen> createState() => _GameScreenState();
+}
+
+class _GameScreenState extends State<GameScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final GameLogic _logic = GameLogic();
+  late Ticker _ticker;
+  Duration _lastElapsed = Duration.zero;
+  bool _sizeSet = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _ticker = createTicker(_onTick);
+    _ticker.start();
+    _logic.setDifficulty(Difficulty.medium);
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      if (_logic.state == GameState.playing) {
+        setState(() => _logic.pauseGame());
+      }
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = (elapsed - _lastElapsed).inMicroseconds / 1000000.0;
+    _lastElapsed = elapsed;
+    if (dt > 0.05) return;
+    _logic.update(dt);
+    if (mounted) setState(() {});
+  }
+
+  void _onVerticalDrag(DragUpdateDetails details) {
+    _logic.movePlayer(details.delta.dy);
+  }
+
+  void _onPanUpdate(DragUpdateDetails details, BoxConstraints constraints) {
+    final localY = details.localPosition.dy - _logic.paddleHeight / 2;
+    _logic.setPlayerY(localY);
+  }
+
+  void _openPasscode() {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: true,
+        pageBuilder: (_, __, ___) => const PasscodeScreen(),
+        transitionsBuilder: (_, animation, __, child) {
+          return FadeTransition(opacity: animation, child: child);
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (!_sizeSet ||
+                _logic.width != constraints.maxWidth ||
+                _logic.height != constraints.maxHeight - 120) {
+              final gameHeight = constraints.maxHeight - 130;
+              _logic.setSize(Size(constraints.maxWidth, gameHeight));
+              _sizeSet = true;
+            }
+
+            return Column(
+              children: [
+                _buildTopBar(),
+                Expanded(
+                  child: GestureDetector(
+                    onVerticalDragUpdate: _onVerticalDrag,
+                    onPanUpdate: (d) => _onPanUpdate(d, constraints),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.navy,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppColors.neonGreen.withOpacity(0.25),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.neonGreen.withOpacity(0.08),
+                            blurRadius: 20,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(15),
+                        child: CustomPaint(
+                          painter: GamePainter(_logic),
+                          size: Size.infinite,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                top: 16,
+                                left: 0,
+                                right: 0,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                  children: [
+                                    _scoreBox('YOU', _logic.playerScore),
+                                    Text(
+                                      '—',
+                                      style: TextStyle(
+                                        color: AppColors.neonGreen.withOpacity(0.5),
+                                        fontSize: 22,
+                                      ),
+                                    ),
+                                    _scoreBox('AI', _logic.aiScore),
+                                  ],
+                                ),
+                              ),
+                              if (_logic.state != GameState.playing)
+                                _buildCenterOverlay(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                _buildControls(),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _scoreBox(String label, int score) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: AppColors.grey,
+            fontSize: 11,
+            letterSpacing: 1.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '$score',
+          style: const TextStyle(
+            color: AppColors.neonGreen,
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCenterOverlay() {
+    String title;
+    String subtitle;
+    switch (_logic.state) {
+      case GameState.ready:
+        title = 'RONGCODE';
+        subtitle = 'Tap Start to play';
+        break;
+      case GameState.paused:
+        title = 'PAUSED';
+        subtitle = 'Tap Resume to continue';
+        break;
+      case GameState.gameOver:
+        final won = _logic.playerScore >= _logic.winScore;
+        title = won ? 'YOU WIN' : 'GAME OVER';
+        subtitle = won ? 'Nice one!' : 'AI reached ${_logic.winScore}';
+        break;
+      default:
+        return const SizedBox.shrink();
+    }
+
+    return Container(
+      color: AppColors.background.withOpacity(0.72),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                color: AppColors.neonGreen,
+                fontSize: 32,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 3,
+                shadows: [
+                  Shadow(
+                    color: AppColors.neonGreen.withOpacity(0.5),
+                    blurRadius: 16,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                color: AppColors.grey,
+                fontSize: 14,
+              ),
+            ),
+            if (_logic.state == GameState.gameOver) ...[
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: () => setState(() => _logic.restart()),
+                child: const Text('PLAY AGAIN'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+      child: Row(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'RONGCODE',
+                style: TextStyle(
+                  color: AppColors.neonGreen,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 2,
+                ),
+              ),
+              Text(
+                'Play Outside. Connect Privately.',
+                style: TextStyle(
+                  color: AppColors.grey.withOpacity(0.8),
+                  fontSize: 10,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          _DifficultyChip(
+            current: _logic.difficulty,
+            onChanged: (d) {
+              setState(() => _logic.setDifficulty(d));
+            },
+          ),
+          const SizedBox(width: 8),
+          PowerIcon(onUnlocked: _openPasscode),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControls() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _ControlButton(
+            icon: Icons.refresh_rounded,
+            label: 'Restart',
+            onTap: () => setState(() => _logic.restart()),
+          ),
+          const SizedBox(width: 20),
+          _ControlButton(
+            icon: _logic.state == GameState.playing
+                ? Icons.pause_rounded
+                : Icons.play_arrow_rounded,
+            label: _logic.state == GameState.playing
+                ? 'Pause'
+                : _logic.state == GameState.paused
+                    ? 'Resume'
+                    : 'Start',
+            primary: true,
+            onTap: () {
+              setState(() {
+                if (_logic.state == GameState.playing) {
+                  _logic.pauseGame();
+                } else {
+                  _logic.startGame();
+                }
+              });
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ControlButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  const _ControlButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+        decoration: BoxDecoration(
+          color: primary ? AppColors.neonGreen : AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: primary
+              ? null
+              : Border.all(color: AppColors.neonGreen.withOpacity(0.3)),
+          boxShadow: primary
+              ? [
+                  BoxShadow(
+                    color: AppColors.neonGreen.withOpacity(0.35),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: primary ? AppColors.background : AppColors.neonGreen,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                color: primary ? AppColors.background : AppColors.neonGreen,
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DifficultyChip extends StatelessWidget {
+  final Difficulty current;
+  final ValueChanged<Difficulty> onChanged;
+
+  const _DifficultyChip({
+    required this.current,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<Difficulty>(
+      initialValue: current,
+      onSelected: onChanged,
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      itemBuilder: (_) => Difficulty.values
+          .map(
+            (d) => PopupMenuItem(
+              value: d,
+              child: Text(
+                d.name.toUpperCase(),
+                style: TextStyle(
+                  color: d == current ? AppColors.neonGreen : AppColors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          )
+          .toList(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.neonGreen.withOpacity(0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              current.name.toUpperCase(),
+              style: const TextStyle(
+                color: AppColors.neonGreen,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.8,
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(
+              Icons.expand_more,
+              color: AppColors.neonGreen,
+              size: 16,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../shared/theme/app_theme.dart';
+
+class PowerIcon extends StatefulWidget {
+  final VoidCallback onUnlocked;
+  final int windowMs;
+  final int requiredTaps;
+
+  const PowerIcon({
+    super.key,
+    required this.onUnlocked,
+    this.windowMs = 1800,
+    this.requiredTaps = 3,
+  });
+
+  @override
+  State<PowerIcon> createState() => _PowerIconState();
+}
+
+class _PowerIconState extends State<PowerIcon>
+    with SingleTickerProviderStateMixin {
+  int _tapCount = 0;
+  Timer? _resetTimer;
+  late AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      lowerBound: 0.85,
+      upperBound: 1.0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  void _onTap() {
+    _pulse.forward(from: 0).then((_) => _pulse.reverse());
+
+    _tapCount++;
+    _resetTimer?.cancel();
+
+    if (_tapCount >= widget.requiredTaps) {
+      _tapCount = 0;
+      Future.delayed(const Duration(milliseconds: 120), () {
+        if (mounted) widget.onUnlocked();
+      });
+      return;
+    }
+
+    _resetTimer = Timer(Duration(milliseconds: widget.windowMs), () {
+      if (mounted) {
+        setState(() => _tapCount = 0);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: _onTap,
+      behavior: HitTestBehavior.opaque,
+      child: ScaleTransition(
+        scale: _pulse.drive(CurveTween(curve: Curves.easeOut)),
+        child: Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
+          child: Icon(
+            Icons.power_settings_new_rounded,
+            size: 22,
+            color: AppColors.grey.withOpacity(0.55),
+          ),
+        ),
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../shared/theme/app_theme.dart';
+import '../dashboard/dashboard_screen.dart';
+
+const String kDemoPasscode = '123456';
+
+class PasscodeScreen extends StatefulWidget {
+  const PasscodeScreen({super.key});
+
+  @override
+  State<PasscodeScreen> createState() => _PasscodeScreenState();
+}
+
+class _PasscodeScreenState extends State<PasscodeScreen> {
+  String _input = '';
+  bool _error = false;
+  bool _shaking = false;
+
+  void _addDigit(String digit) {
+    if (_input.length >= 6) return;
+    setState(() {
+      _error = false;
+      _input += digit;
+    });
+    if (_input.length == 6) {
+      _validate();
+    }
+  }
+
+  void _delete() {
+    if (_input.isEmpty) return;
+    setState(() {
+      _error = false;
+      _input = _input.substring(0, _input.length - 1);
+    });
+  }
+
+  void _clear() {
+    setState(() {
+      _input = '';
+      _error = false;
+    });
+  }
+
+  void _validate() {
+    if (_input == kDemoPasscode) {
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, __, ___) => const DashboardScreen(),
+          transitionsBuilder: (_, animation, __, child) {
+            return FadeTransition(opacity: animation, child: child);
+          },
+        ),
+      );
+    } else {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _error = true;
+        _shaking = true;
+      });
+      Future.delayed(const Duration(milliseconds: 450), () {
+        if (mounted) {
+          setState(() {
+            _input = '';
+            _shaking = false;
+          });
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      color: AppColors.grey,
+                      size: 20,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    'PRIVATE ACCESS',
+                    style: TextStyle(
+                      color: AppColors.grey.withOpacity(0.7),
+                      fontSize: 12,
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  const SizedBox(width: 48),
+                ],
+              ),
+            ),
+            const Spacer(flex: 2),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.surface,
+                border: Border.all(
+                  color: _error
+                      ? AppColors.error.withOpacity(0.6)
+                      : AppColors.neonGreen.withOpacity(0.35),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: (_error ? AppColors.error : AppColors.neonGreen)
+                        .withOpacity(0.15),
+                    blurRadius: 20,
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.lock_outline_rounded,
+                color: _error ? AppColors.error : AppColors.neonGreen,
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Enter Passcode',
+              style: TextStyle(
+                color: AppColors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _error ? 'Incorrect passcode' : 'Demo: 123456',
+              style: TextStyle(
+                color: _error ? AppColors.error : AppColors.grey,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 32),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 80),
+              transform: Matrix4.translationValues(
+                _shaking ? 8.0 : 0.0,
+                0,
+                0,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(6, (i) {
+                  final filled = i < _input.length;
+                  return Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: filled
+                          ? (_error ? AppColors.error : AppColors.neonGreen)
+                          : Colors.transparent,
+                      border: Border.all(
+                        color: filled
+                            ? (_error ? AppColors.error : AppColors.neonGreen)
+                            : AppColors.grey.withOpacity(0.45),
+                        width: 1.5,
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+            const Spacer(flex: 2),
+            _buildKeypad(),
+            const SizedBox(height: 24),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 40),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _input.length == 6 ? _validate : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.neonGreen,
+                    disabledBackgroundColor:
+                        AppColors.neonGreen.withOpacity(0.25),
+                    foregroundColor: AppColors.background,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text(
+                    'CONTINUE',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 32),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKeypad() {
+    final keys = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+      ['C', '0', '⌫'],
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 36),
+      child: Column(
+        children: keys.map((row) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: row.map((key) {
+                return _Key(
+                  label: key,
+                  onTap: () {
+                    if (key == 'C') {
+                      _clear();
+                    } else if (key == '⌫') {
+                      _delete();
+                    } else {
+                      _addDigit(key);
+                    }
+                  },
+                );
+              }).toList(),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _Key extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+
+  const _Key({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final isAction = label == 'C' || label == '⌫';
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(40),
+        child: Container(
+          width: 72,
+          height: 72,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.surface,
+            border: Border.all(
+              color: AppColors.neonGreen.withOpacity(0.15),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: isAction ? AppColors.grey : AppColors.white,
+              fontSize: isAction ? 18 : 26,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+import '../../shared/theme/app_theme.dart';
+import '../game/game_screen.dart';
+
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              child: Row(
+                children: [
+                  const Text(
+                    'RONGCODE',
+                    style: TextStyle(
+                      color: AppColors.neonGreen,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 2,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute(
+                          builder: (_) => const GameScreen(),
+                        ),
+                        (route) => false,
+                      );
+                    },
+                    child: Text(
+                      'Return to Game',
+                      style: TextStyle(
+                        color: AppColors.grey.withOpacity(0.9),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: AppColors.neonGreen.withOpacity(0.2),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.navy,
+                        border: Border.all(
+                          color: AppColors.neonGreen.withOpacity(0.5),
+                          width: 2,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.person_outline_rounded,
+                        color: AppColors.neonGreen,
+                        size: 28,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Private Profile',
+                            style: TextStyle(
+                              color: AppColors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Preview only • No real account',
+                            style: TextStyle(
+                              color: AppColors.grey,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      color: AppColors.grey.withOpacity(0.7),
+                      size: 22,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'Search RongCode',
+                      style: TextStyle(
+                        color: AppColors.grey.withOpacity(0.7),
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 28),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                children: [
+                  _MenuTile(
+                    icon: Icons.people_outline_rounded,
+                    title: 'Contacts',
+                    subtitle: 'UI preview only',
+                  ),
+                  _MenuTile(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    title: 'Private Chat',
+                    subtitle: 'UI preview only',
+                  ),
+                  _MenuTile(
+                    icon: Icons.settings_outlined,
+                    title: 'Settings',
+                    subtitle: 'UI preview only',
+                  ),
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface.withOpacity(0.6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.neonGreen.withOpacity(0.15),
+                      ),
+                    ),
+                    child: const Text(
+                      'This is a Phase 01 prototype preview.\n'
+                      'No messaging, accounts, or encryption is implemented yet.',
+                      style: TextStyle(
+                        color: AppColors.grey,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _MenuTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        leading: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: AppColors.navy,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: AppColors.neonGreen, size: 22),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(
+            color: AppColors.white,
+            fontWeight: FontWeight.w600,
+            fontSize: 15,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: const TextStyle(
+            color: AppColors.grey,
+            fontSize: 12,
+          ),
+        ),
+        trailing: Icon(
+          Icons.chevron_right_rounded,
+          color: AppColors.grey.withOpacity(0.5),
+        ),
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$title is a UI preview in Phase 01'),
+              backgroundColor: AppColors.surface,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
